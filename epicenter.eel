@@ -1,0 +1,108 @@
+desc: Epicenter(Synthesis)
+author: @DanteFX
+tags: bass, synthesis, subharmonic
+
+// --- CONTROLES ---
+freq:80<30,150,1>LPF
+slider1:1<1,2,1> Octavas Abajo
+octaverGain:0.8<0,2,0.01> Volumen Sub-Bajo
+drive:15<1,50,1> Drive / Empuje
+gain:1.0<0,2,0.01> Volumen Original
+smoothFreq:65<30,150,1> Tono del Sub
+
+@init
+freq=76;
+octaverGain=0.28;
+drive=9;
+gain=0.49;
+smoothFreq=75;
+// Variables del Detector (LPF 1)
+d_x1 = 0; d_x2 = 0; d_y1 = 0; d_y2 = 0;
+d_b0 = 0; d_b1 = 0; d_b2 = 0; d_a1 = 0; d_a2 = 0;
+
+// Variables de Salida (LPF 2)
+o_x1 = 0; o_x2 = 0; o_y1 = 0; o_y2 = 0;
+o_b0 = 0; o_b1 = 0; o_b2 = 0; o_a1 = 0; o_a2 = 0;
+
+// Estado del Sintetizador
+last_spl = 0;
+cycle_count = 0;
+sub_state = 1;
+env_fol = 0;
+
+// Constantes
+PI = 3.14159265359;
+att = 0.01; 
+rel = 0.05; 
+
+
+// --- COEFICIENTES DETECTOR ---
+w0_d = (freq * 2 * PI) / srate;
+sin_d = sin(w0_d);
+cos_d = cos(w0_d);
+alpha_d = sin_d / (0.707 * 2);
+a0_d = 1 + alpha_d;
+
+d_b0 = ((1 - cos_d) / 2) / a0_d;
+d_b1 = (1 - cos_d) / a0_d;
+d_b2 = ((1 - cos_d) / 2) / a0_d;
+d_a1 = (-2 * cos_d) / a0_d;
+d_a2 = (1 - alpha_d) / a0_d;
+
+// --- COEFICIENTES SALIDA ---
+w0_o = (smoothFreq * 2 * PI) / srate;
+sin_o = sin(w0_o);
+cos_o = cos(w0_o);
+alpha_o = sin_o / (0.707 * 2); 
+a0_o = 1 + alpha_o;
+
+o_b0 = ((1 - cos_o) / 2) / a0_o;
+o_b1 = (1 - cos_o) / a0_o;
+o_b2 = ((1 - cos_o) / 2) / a0_o;
+o_a1 = (-2 * cos_o) / a0_o;
+o_a2 = (1 - alpha_o) / a0_o;
+
+@sample
+// 1. Entrada Mono
+mono_in = (spl0 + spl1) * 0.5;
+
+// 2. Filtro Detector
+det_out = mono_in * d_b0 + d_x1 * d_b1 + d_x2 * d_b2 - d_y1 * d_a1 - d_y2 * d_a2;
+d_x2 = d_x1; d_x1 = mono_in;
+d_y2 = d_y1; d_y1 = det_out;
+
+// 3. Envelope Follower (BOOSTED INPUT)
+// Multiplicamos por 2.0 aquí para que detecte mejor señales débiles
+inp_abs = abs(det_out) * 2.0; 
+env_fol = (inp_abs > env_fol) ? (env_fol + att * (inp_abs - env_fol)) : (env_fol + rel * (inp_abs - env_fol));
+
+// 4. Trigger / Sintetizador
+is_rising = (det_out > 0 && last_spl <= 0);
+last_spl = det_out;
+
+is_rising ? (
+    target = 2 ^ (slider1 - 1);
+    cycle_count += 1;
+    (cycle_count >= target) ? (
+        sub_state = -sub_state;
+        cycle_count = 0;
+    );
+);
+
+// 5. Señal Cruda (Cuadrada)
+raw_sig = sub_state * env_fol;
+
+// 6. Filtro de Salida y DRIVE
+// El filtro reduce la señal, así que aplicamos 'drive' DESPUÉS del filtro
+filtered_sub = raw_sig * o_b0 + o_x1 * o_b1 + o_x2 * o_b2 - o_y1 * o_a1 - o_y2 * o_a2;
+o_x2 = o_x1; o_x1 = raw_sig;
+o_y2 = o_y1; o_y1 = filtered_sub;
+
+// APLICAR DRIVE (Ganancia Bruta)
+synth_out = filtered_sub * drive;
+
+// 7. Mezcla final
+final_wet = synth_out * octaverGain;
+
+spl0 = spl0 * gain + final_wet;
+spl1 = spl1 * gain + final_wet;
